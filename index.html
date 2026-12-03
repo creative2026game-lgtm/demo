@@ -1,0 +1,1181 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<title>J 格擋 + K 閃避 + L 飛鏢 — 關卡選擇版</title>
+<style>
+  body { margin: 0; overflow: hidden; background: #1b331b; font-family: sans-serif; color: white; user-select: none; }
+  canvas { display: block; }
+  #ui { position: absolute; top: 20px; left: 20px; background: rgba(0,0,0,0.8);
+        padding: 15px; border-radius: 8px; border-left: 5px solid #00ffff; min-width: 190px; z-index: 10; }
+  .bar-bg { width: 150px; height: 8px; background: #333; border-radius: 4px; margin-top: 4px; overflow: hidden; }
+  .bar-fill { height: 100%; background: #00ffff; width: 100%; transition: width 0.08s; border-radius: 4px; }
+  .label { font-size: 12px; color: #aaa; margin-top: 10px; }
+  .floating-damage { position: absolute; font-weight: bold; pointer-events: none;
+        animation: floatUp 0.8s ease-out forwards; font-size: 20px; z-index: 50; text-shadow: 0 2px 4px rgba(0,0,0,0.8); }
+  @keyframes floatUp {
+    from { opacity: 1; transform: translateY(0); }
+    to   { opacity: 0; transform: translateY(-50px); }
+  }
+
+  /* ===== 關卡選擇介面 ===== */
+  #menu {
+    position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    background: radial-gradient(circle at 50% 40%, rgba(10,30,10,0.92), rgba(0,0,0,0.97));
+    z-index: 200;
+  }
+  .menu-box { text-align: center; }
+  .menu-box h1 {
+    font-size: 34px; letter-spacing: 6px; margin: 0 0 6px;
+    color: #00ffff; text-shadow: 0 0 18px rgba(0,255,255,0.7);
+  }
+  .menu-box .sub { color: #88a; font-size: 13px; letter-spacing: 4px; margin-bottom: 30px; }
+  .lv-btn {
+    display: block; width: 300px; margin: 14px auto; padding: 16px;
+    font-size: 18px; font-family: inherit; letter-spacing: 1px;
+    border-radius: 10px; border: 2px solid #00ffff;
+    background: rgba(0,40,50,0.6); color: #00ffff; cursor: pointer;
+    transition: all 0.15s;
+  }
+  .lv-btn:hover:not(:disabled) { background: #00ffff; color: #012; box-shadow: 0 0 24px #00ffff; }
+  .lv-btn:disabled { border-color: #444; color: #555; background: rgba(20,20,20,0.6); cursor: not-allowed; }
+  .lv-btn.final { border-color: #c266ff; color: #c266ff; }
+  .lv-btn.final:hover:not(:disabled) { background: #c266ff; color: #1a0030; box-shadow: 0 0 24px #c266ff; }
+
+  /* ===== 結算介面 ===== */
+  #result-overlay {
+    position: absolute; inset: 0;
+    display: none; align-items: center; justify-content: center;
+    background: rgba(0,0,0,0.75);
+    z-index: 150;
+  }
+  .result-box {
+    text-align: center; background: rgba(15, 25, 20, 0.95);
+    padding: 36px 48px; border-radius: 14px; border: 2px solid #00ffff;
+    box-shadow: 0 0 30px rgba(0, 255, 255, 0.25);
+  }
+  .result-box h2 { font-size: 32px; margin: 0 0 10px; letter-spacing: 4px; }
+  .result-box p { color: #bbb; margin: 0 0 24px; font-size: 15px; }
+  .res-btn {
+    padding: 12px 24px; margin: 0 8px; font-size: 16px;
+    border-radius: 8px; border: 2px solid #00ffff;
+    background: rgba(0,40,50,0.8); color: #00ffff; cursor: pointer;
+    transition: all 0.15s;
+  }
+  .res-btn:hover { background: #00ffff; color: #012; }
+  #btn-back-menu {
+    position: absolute; top: 20px; right: 20px;
+    padding: 8px 14px; font-size: 13px; border-radius: 6px;
+    border: 1px solid #666; background: rgba(0,0,0,0.7); color: #ccc;
+    cursor: pointer; z-index: 20;
+  }
+  #btn-back-menu:hover { border-color: #00ffff; color: #00ffff; }
+</style>
+</head>
+<body>
+<canvas id="gameCanvas"></canvas>
+
+<button id="btn-back-menu">↩ 返回選單 (ESC)</button>
+
+<div id="ui">
+  <div>❤️ HP: <span id="hp">100</span></div>
+
+  <div class="label">L 飛鏢（彈藥）</div>
+  <div class="bar-bg"><div id="ammo-fill" class="bar-fill"></div></div>
+
+  <div class="label">K 閃避（冷卻）</div>
+  <div class="bar-bg"><div id="dash-cd-fill" class="bar-fill"></div></div>
+
+  <div class="label">J 格擋（冷卻）</div>
+  <div class="bar-bg"><div id="block-cd-fill" class="bar-fill"></div></div>
+
+  <div id="phase" style="font-size:13px; font-weight:bold; color:#ffcc00; margin-top:12px;">準備中…</div>
+
+  <div style="font-size:12px; color:#888; margin-top:12px; line-height:1.6;">
+    WASD 移動<br>
+    J 格擋（擋住近戰衝撞可反制並暈眩）<br>
+    K 閃避（無敵 0.25 秒，閃過攻擊→瞬移反擊）<br>
+    L 飛鏢（自動瞄準最近敵人）
+  </div>
+</div>
+
+<!-- ===== 關卡選擇 ===== -->
+<div id="menu">
+  <div class="menu-box">
+    <h1>格擋大師</h1>
+    <div class="sub">SELECT STAGE</div>
+    <button id="btn-lv1" class="lv-btn">第 1 關：遠程敵人</button>
+    <button id="btn-lv2" class="lv-btn" disabled>🔒 第 2 關：近戰敵人</button>
+    <button id="btn-lv3" class="lv-btn" disabled>🔒 第 3 關：坦克</button>
+    <button id="btn-lv4" class="lv-btn" disabled>🔒 第 4 關：刺客</button>
+    <button id="btn-lv5" class="lv-btn final" disabled>🔒 第 5 關：終極試煉</button>
+  </div>
+</div>
+
+<!-- ===== 過關 / 失敗結算畫面 ===== -->
+<div id="result-overlay">
+  <div class="result-box" id="result-box">
+    <h2 id="result-title">關卡通過！</h2>
+    <p id="result-desc">解鎖下一關</p>
+    <div>
+      <button id="btn-retry" class="res-btn">重新挑戰</button>
+      <button id="btn-next" class="res-btn">下一關</button>
+      <button id="btn-menu-res" class="res-btn">關卡選單</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+let GAME_WIDTH = innerWidth, GAME_HEIGHT = innerHeight;
+canvas.width = GAME_WIDTH; canvas.height = GAME_HEIGHT;
+addEventListener('resize', () => {
+  GAME_WIDTH = innerWidth; GAME_HEIGHT = innerHeight;
+  canvas.width = GAME_WIDTH; canvas.height = GAME_HEIGHT;
+});
+
+const KEYS = {};
+addEventListener('keydown', e => {
+  KEYS[e.code] = true;
+  if (e.code === 'Escape' && gameState !== 'menu') {
+    showMenu();
+  }
+});
+addEventListener('keyup', e => KEYS[e.code] = false);
+
+let camera = { x: 0, y: 0 };
+let entities = [];
+let walls = [];
+let effects = [];
+
+/* ============ 遊戲狀態 ============ */
+let gameState = 'menu';      // 'menu' | 'playing' | 'clear' | 'dead'
+let currentLevel = 0;
+let unlockedLevel = 1;
+let levelEnemies = [];       // 本關「所有已生成」的敵人清單（用來判斷波次 / 通關）
+
+/* ---- 通用波次系統 ---- */
+let waveDefs   = [];         // [{ label, color, spawn: () => [enemies] }, ...]
+let currentWave = 0;         // 1-based
+let totalWaves  = 0;
+let wavePending = false;     // 下一波倒數中
+let waveTimer   = 0;
+
+const MENU_MAX_LEVEL = 5;
+
+const menuEl      = document.getElementById('menu');
+const resultEl    = document.getElementById('result-overlay');
+const resultBox   = document.getElementById('result-box');
+const resultTitle = document.getElementById('result-title');
+const resultDesc  = document.getElementById('result-desc');
+const btnNext     = document.getElementById('btn-next');
+const btnRetry    = document.getElementById('btn-retry');
+const btnMenuRes  = document.getElementById('btn-menu-res');
+const btnBackMenu = document.getElementById('btn-back-menu');
+
+const btn1   = document.getElementById('btn-lv1');
+const btn2   = document.getElementById('btn-lv2');
+const btn3   = document.getElementById('btn-lv3');
+const btn4   = document.getElementById('btn-lv4');
+const btn5   = document.getElementById('btn-lv5');
+const phaseEl = document.getElementById('phase');
+
+/* ============ 基礎工具 ============ */
+function checkWallCollision(entity, nextX, nextY) {
+  for (let wall of walls) {
+    let cx = Math.max(wall.x, Math.min(nextX, wall.x + wall.w));
+    let cy = Math.max(wall.y, Math.min(nextY, wall.y + wall.h));
+    if (Math.hypot(nextX - cx, nextY - cy) < entity.radius) return true;
+  }
+  return false;
+}
+
+function spawnText(x, y, text, color) {
+  const div = document.createElement('div');
+  div.className = 'floating-damage';
+  div.style.left = (x - camera.x) + 'px';
+  div.style.top  = (y - camera.y) + 'px';
+  div.style.color = color;
+  div.innerText = text;
+  document.body.appendChild(div);
+  setTimeout(() => div.remove(), 800);
+}
+
+function setPhase(text, color) {
+  phaseEl.innerText = text;
+  phaseEl.style.color = color;
+}
+
+/* ============ 殘影特效 ============ */
+class TrailEffect {
+  constructor(x, y, radius, color) {
+    this.x = x; this.y = y; this.radius = radius; this.color = color;
+    this.alpha = 0.6;
+  }
+  update() { this.alpha -= 0.06; }
+  draw() {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, this.alpha);
+    ctx.beginPath();
+    ctx.arc(this.x - camera.x, this.y - camera.y, this.radius, 0, Math.PI * 2);
+    ctx.fillStyle = this.color; ctx.fill();
+    ctx.restore();
+  }
+}
+
+/* ============ Entity 基類 ============ */
+class Entity {
+  constructor(x, y, radius, color, type) {
+    this.x = x; this.y = y;
+    this.radius = radius; this.color = color; this.type = type;
+    this.hp = 100; this.maxHp = 100;
+    this.vx = 0; this.vy = 0;
+    this.speed = 3.5;
+    this.isDead = false;
+    this.state = 'idle';
+    this.stateTimer = 0;
+    this.reflectsBullets = false;
+  }
+  draw() {
+    ctx.save();
+    ctx.translate(this.x - camera.x, this.y - camera.y);
+    // 腳底陰影
+    ctx.beginPath();
+    ctx.ellipse(0, this.radius * 0.8, this.radius * 0.9, this.radius * 0.3, 0, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(0,0,0,0.3)"; ctx.fill();
+
+    // 本體
+    ctx.beginPath();
+    ctx.arc(0, 0, this.radius, 0, Math.PI * 2);
+    let c = this.color;
+    if (this.state === 'blocking') c = '#444';
+    if (this.state === 'stunned')  c = '#4d1a1a';
+    ctx.fillStyle = c; ctx.fill();
+
+    // 狀態外框或血條
+    if (this.state === 'blocking') {
+      ctx.strokeStyle = "#00ffff"; ctx.lineWidth = 4; ctx.stroke();
+    } else if (this.state === 'stunned') {
+      ctx.font = "20px Arial"; ctx.fillText("💫", -10, -this.radius - 8);
+    }
+
+    // 敵人小型血條
+    if (this.type === 'ghost' && this.hp < this.maxHp) {
+      const bw = this.radius * 2;
+      ctx.fillStyle = "rgba(0,0,0,0.6)";
+      ctx.fillRect(-this.radius, -this.radius - 12, bw, 5);
+      ctx.fillStyle = "#ff4444";
+      ctx.fillRect(-this.radius, -this.radius - 12, bw * Math.max(0, this.hp / this.maxHp), 5);
+    }
+    ctx.restore();
+  }
+  update() {
+    if (this.stateTimer > 0) {
+      this.stateTimer--;
+      if (this.stateTimer <= 0) this.state = 'idle';
+    }
+    if (this.state === 'stunned') { this.vx *= 0.5; this.vy *= 0.5; }
+    if (!checkWallCollision(this, this.x + this.vx, this.y)) this.x += this.vx; else this.vx = 0;
+    if (!checkWallCollision(this, this.x, this.y + this.vy)) this.y += this.vy; else this.vy = 0;
+    this.vx *= 0.85; this.vy *= 0.85;
+  }
+  takeDamage(amt, label = null) {
+    this.hp -= amt;
+    spawnText(this.x, this.y, label || Math.floor(amt), label ? "cyan" : "#ff4444");
+    if (this.hp <= 0) this.isDead = true;
+  }
+}
+
+/* ======================================================
+   ★ 玩家
+   ====================================================== */
+class Player extends Entity {
+  constructor(x, y) {
+    super(x, y, 22, '#222', 'player');
+    this.ammo = 2;
+    this.reloadTimer = 0;
+    this.fireRateTimer = 0;
+    this.dashInvul = 0;
+    this.dashCooldown = 0;
+    this.blockCooldown = 0;
+  }
+
+  reset(x, y) {
+    this.x = x; this.y = y;
+    this.vx = 0; this.vy = 0;
+    this.hp = this.maxHp;
+    this.isDead = false;
+    this.state = 'idle';
+    this.stateTimer = 0;
+    this.ammo = 2;
+    this.reloadTimer = 0;
+    this.fireRateTimer = 0;
+    this.dashInvul = 0;
+    this.dashCooldown = 0;
+    this.blockCooldown = 0;
+  }
+
+  update() {
+    super.update();
+
+    if (this.reloadTimer > 0) this.reloadTimer--;
+    if (this.fireRateTimer > 0) this.fireRateTimer--;
+    if (this.dashCooldown > 0) this.dashCooldown--;
+    if (this.blockCooldown > 0) this.blockCooldown--;
+
+    if (this.dashInvul > 0) {
+      this.dashInvul--;
+      effects.push(new TrailEffect(this.x, this.y, this.radius, "rgba(0,255,255,0.35)"));
+    }
+
+    if (this.ammo === 0 && this.reloadTimer <= 0) this.ammo = 2;
+
+    if (this.state === 'stunned') return;
+
+    let mx = 0, my = 0;
+    if (KEYS['KeyW']) my -= 1;
+    if (KEYS['KeyS']) my += 1;
+    if (KEYS['KeyA']) mx -= 1;
+    if (KEYS['KeyD']) mx += 1;
+    if (mx || my) {
+      const mag = Math.hypot(mx, my);
+      const sp = this.state === 'blocking' ? this.speed * 0.5 : this.speed;
+      this.vx += (mx / mag) * sp * 0.2;
+      this.vy += (my / mag) * sp * 0.2;
+    }
+
+    // J 格擋
+    if (this.state === 'idle' && KEYS['KeyJ'] && this.blockCooldown <= 0) {
+      this.state = 'blocking';
+      this.stateTimer = 30;
+      this.blockCooldown = 90;
+    }
+
+    // K 閃避
+    if ((this.state === 'idle' || this.state === 'dashing') && KEYS['KeyK'] && this.dashCooldown <= 0) {
+      let dx = mx, dy = my;
+      if (dx || dy) {
+        const m = Math.hypot(dx, dy); dx /= m; dy /= m;
+      } else {
+        const m = Math.hypot(this.vx, this.vy);
+        if (m > 0.2) { dx = this.vx / m; dy = this.vy / m; } else { dx = 1; dy = 0; }
+      }
+      this.state = 'dashing';
+      this.stateTimer = 15;
+      this.dashInvul = 15;
+      this.dashCooldown = 60;
+      this.vx = dx * 18;
+      this.vy = dy * 18;
+    }
+
+    // L 飛鏢
+    if (KEYS['KeyL'] && this.ammo > 0 && this.fireRateTimer <= 0) {
+      this.shootDart();
+    }
+  }
+
+  shootDart() {
+    this.ammo--;
+    this.fireRateTimer = 12;
+    if (this.ammo === 0) this.reloadTimer = 60;
+
+    const ghosts = entities.filter(e => e.type === 'ghost' && !e.isDead);
+    let target = null, minDist = 800;
+    ghosts.forEach(g => {
+      const d = Math.hypot(g.x - this.x, g.y - this.y);
+      if (d < minDist) { minDist = d; target = g; }
+    });
+
+    const angle = target ? Math.atan2(target.y - this.y, target.x - this.x) : 0;
+    entities.push(new Projectile(this.x, this.y, angle, 'player', null));
+  }
+}
+
+/* ============ 遠距離敵人 ============ */
+class ShooterGhost extends Entity {
+  constructor(x, y) {
+    super(x, y, 20, '#ffaa00', 'ghost');
+    this.atkTimer = 90;
+  }
+  update() {
+    super.update();
+    if (this.state === 'stunned') return;
+    const d = Math.hypot(player.x - this.x, player.y - this.y);
+    if (d > 250) {
+      const a = Math.atan2(player.y - this.y, player.x - this.x);
+      this.vx += Math.cos(a) * 0.15;
+      this.vy += Math.sin(a) * 0.15;
+    }
+    if (this.atkTimer-- <= 0) {
+      this.atkTimer = 100;
+      const a = Math.atan2(player.y - this.y, player.x - this.x);
+      entities.push(new Projectile(this.x, this.y, a, 'ghost', this));
+    }
+  }
+}
+
+/* ============ 近戰鬼魂 ============ */
+class MeleeGhost extends Entity {
+  constructor(x, y) {
+    super(x, y, 20, '#ff5555', 'ghost');
+    this.atkTimer = 60;
+    this.chargeTimer = 0;
+    this.sprintTimer = 0;
+    this.chargeCooldown = 0;
+    this.sprintHitFlag = false;
+    this.sprintAngle = 0;
+  }
+
+  draw() {
+    if (this.chargeTimer > 0) {
+      ctx.save();
+      ctx.translate(this.x - camera.x, this.y - camera.y);
+      ctx.beginPath();
+      ctx.arc(0, 0, this.radius + 15, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(255, 255, 0, 0.4)";
+      ctx.fill();
+      ctx.restore();
+    }
+    super.draw();
+  }
+
+  update() {
+    if (this.state === 'stunned') { super.update(); return; }
+
+    const target = player;
+    const dist = Math.hypot(target.x - this.x, target.y - this.y);
+
+    if (this.chargeCooldown > 0) this.chargeCooldown--;
+
+    if (this.chargeTimer <= 0 && this.sprintTimer <= 0 && dist <= 250 && this.chargeCooldown <= 0) {
+      this.chargeTimer = 48;
+      this.sprintHitFlag = false;
+    }
+
+    if (this.chargeTimer > 0) {
+      this.chargeTimer--;
+      this.vx = 0; this.vy = 0;
+      if (this.chargeTimer <= 0) {
+        this.sprintTimer = 18;
+        this.sprintAngle = Math.atan2(target.y - this.y, target.x - this.x);
+      }
+    }
+    else if (this.sprintTimer > 0) {
+      this.sprintTimer--;
+      this.vx += Math.cos(this.sprintAngle) * 4.5;
+      this.vy += Math.sin(this.sprintAngle) * 4.5;
+      effects.push(new TrailEffect(this.x, this.y, this.radius, "rgba(255,85,85,0.6)"));
+
+      if (dist < this.radius + target.radius + 5 && !this.sprintHitFlag) {
+        this.meleeAtk(target, true);
+        this.sprintHitFlag = true;
+      }
+      if (this.sprintTimer <= 0 && this.state !== 'stunned') {
+        this.state = 'stunned';
+        this.stateTimer = 240;
+        this.chargeCooldown = 120;
+        spawnText(this.x, this.y, "疲勞", "#ffcc00");
+      }
+    }
+    else {
+      if (dist > 35) {
+        const a = Math.atan2(target.y - this.y, target.x - this.x);
+        this.vx += Math.cos(a) * 0.4;
+        this.vy += Math.sin(a) * 0.4;
+      } else if (this.atkTimer-- <= 0) {
+        this.atkTimer = 80;
+        this.meleeAtk(target, false);
+      }
+    }
+    super.update();
+  }
+
+  meleeAtk(target, isSprinting) {
+    if (target.dashInvul > 0) {
+      spawnText(target.x, target.y, "閃避!", "cyan");
+      return;
+    }
+    if (target.state === 'blocking') {
+      this.state = 'stunned';
+      this.stateTimer = 240;
+      this.vx = -this.vx * 0.8;
+      this.vy = -this.vy * 0.8;
+      this.takeDamage(40, isSprinting ? "衝撞被格擋!" : "防禦反擊!");
+      return;
+    }
+    target.takeDamage(isSprinting ? 20 : 10, isSprinting ? "極速撞擊!" : "撕咬!");
+    const a = Math.atan2(target.y - this.y, target.x - this.x);
+    target.vx += Math.cos(a) * 15;
+    target.vy += Math.sin(a) * 15;
+  }
+}
+
+/* ============ ★ 刺客（第 4、5 關） ============ */
+class AssassinGhost extends Entity {
+  constructor(x, y) {
+    super(x, y, 16, '#7b1fa2', 'ghost');  // 深紫色
+    this.chargeTimer = 0;
+    this.chargeMax   = 96;   // 用來畫蓄力光環（第一次 96、循環內 48）
+    this.sprintTimer = 0;
+    this.sprintCount = 0;
+    this.sprintAngle = 0;
+    this.sprintHitFlag = false;
+    this.teleportPulse = 0;
+  }
+
+  draw() {
+    if (this.chargeTimer > 0) {
+      const progress = 1 - this.chargeTimer / this.chargeMax;
+      ctx.save();
+      ctx.translate(this.x - camera.x, this.y - camera.y);
+      ctx.beginPath();
+      ctx.arc(0, 0, this.radius + 16, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(180,0,0,${0.35 + 0.55 * progress})`;
+      ctx.lineWidth = 4;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, 0, this.radius + 6, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(140,0,0,${0.35 * progress})`;
+      ctx.fill();
+      ctx.restore();
+    }
+    if (this.teleportPulse > 0) {
+      ctx.save();
+      ctx.translate(this.x - camera.x, this.y - camera.y);
+      ctx.beginPath();
+      ctx.arc(0, 0, this.radius + this.teleportPulse, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(200,80,255,${this.teleportPulse / 30})`;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.restore();
+    }
+    super.draw();
+  }
+
+  update() {
+    if (this.teleportPulse > 0) this.teleportPulse -= 2;
+
+    if (this.state === 'stunned') {
+      this.chargeTimer = 0;
+      this.sprintTimer = 0;
+      this.sprintCount = 3;
+      super.update();
+      return;
+    }
+
+    const target = player;
+    const dist = Math.hypot(target.x - this.x, target.y - this.y);
+
+    /* ---- 蓄力階段 ---- */
+    if (this.chargeTimer > 0) {
+      this.chargeTimer--;
+      this.vx = 0; this.vy = 0;
+      if (this.chargeTimer <= 0) {
+        this.startSprint(target);
+      }
+      super.update();
+      return;
+    }
+
+    /* ---- 衝刺階段 ---- */
+    if (this.sprintTimer > 0) {
+      const a = Math.atan2(target.y - this.y, target.x - this.x);
+      this.sprintAngle = a;
+      this.vx = Math.cos(a) * 15;
+      this.vy = Math.sin(a) * 15;
+      effects.push(new TrailEffect(this.x, this.y, this.radius, "rgba(140,30,200,0.55)"));
+
+      super.update();
+
+      const d2 = Math.hypot(target.x - this.x, target.y - this.y);
+      if (d2 < this.radius + target.radius + 6 && !this.sprintHitFlag) {
+        this.sprintHitFlag = true;
+        this.attackTarget(target);
+        if (this.state === 'stunned') return;
+      }
+
+      this.sprintTimer--;
+
+      if (this.sprintTimer <= 0) {
+        this.sprintCount++;
+
+        if (this.sprintCount < 3) {
+          this.teleportNear(target);
+          this.chargeTimer = 48;
+          this.chargeMax   = 48;
+        } else {
+          this.state = 'stunned';
+          this.stateTimer = 300;
+          this.vx = 0; this.vy = 0;
+          spawnText(this.x, this.y, "疲勞", "#ffcc00");
+        }
+      }
+      return;
+    }
+
+    /* ---- 待機：靠近玩家或觸發 ---- */
+    if (dist <= 280) {
+      this.teleportNear(target);
+      this.chargeTimer = 96;
+      this.chargeMax   = 96;
+      this.sprintCount = 0;
+    } else {
+      const a = Math.atan2(target.y - this.y, target.x - this.x);
+      this.vx += Math.cos(a) * 0.3;
+      this.vy += Math.sin(a) * 0.3;
+    }
+    super.update();
+  }
+
+  startSprint(target) {
+    this.sprintTimer = 9;
+    this.sprintAngle = Math.atan2(target.y - this.y, target.x - this.x);
+    this.sprintHitFlag = false;
+  }
+
+  teleportNear(target) {
+    effects.push(new TrailEffect(this.x, this.y, this.radius + 4, "rgba(140,30,200,0.7)"));
+    for (let i = 0; i < 24; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const nx = target.x + Math.cos(a) * 90;
+      const ny = target.y + Math.sin(a) * 90;
+      if (!checkWallCollision(this, nx, ny)) {
+        this.x = nx; this.y = ny;
+        this.vx = 0; this.vy = 0;
+        this.teleportPulse = 30;
+        effects.push(new TrailEffect(this.x, this.y, this.radius + 6, "rgba(200,80,255,0.7)"));
+        return;
+      }
+    }
+    this.vx = 0; this.vy = 0;
+  }
+
+  attackTarget(target) {
+    if (target.dashInvul > 0) {
+      spawnText(target.x, target.y, "閃避!", "cyan");
+      return;
+    }
+    if (target.state === 'blocking') {
+      this.state = 'stunned';
+      this.stateTimer = 240;
+      this.chargeTimer = 0;
+      this.sprintTimer = 0;
+      this.sprintCount = 3;
+      this.vx = -this.vx * 0.8;
+      this.vy = -this.vy * 0.8;
+      this.takeDamage(40, "防禦反擊!");
+      return;
+    }
+    target.takeDamage(15, "刺殺!");
+    const a = Math.atan2(target.y - this.y, target.x - this.x);
+    target.vx += Math.cos(a) * 12;
+    target.vy += Math.sin(a) * 12;
+  }
+}
+
+/* ============ ★ 坦克（第 3、5 關 BOSS） ============ */
+class TankGhost extends Entity {
+  constructor(x, y) {
+    super(x, y, 32, '#8899aa', 'ghost');
+    this.hp = 100;
+    this.maxHp = 100;
+    this.atkTimer = 120;
+    this.fireInterval = 150;
+    this.reflectsBullets = true;
+    this.pulse = 0;
+  }
+
+  draw() {
+    ctx.save();
+    ctx.translate(this.x - camera.x, this.y - camera.y);
+
+    ctx.beginPath();
+    ctx.ellipse(0, this.radius * 0.85, this.radius * 0.95, this.radius * 0.3, 0, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(0,0,0,0.35)"; ctx.fill();
+
+    ctx.beginPath();
+    ctx.rect(-this.radius, -this.radius, this.radius * 2, this.radius * 2);
+    ctx.fillStyle = '#39465a'; ctx.fill();
+    ctx.lineWidth = 6; ctx.strokeStyle = '#8899aa'; ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(0, 0, this.radius + 7 + Math.sin(this.pulse) * 3, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(255,200,60,0.6)"; ctx.lineWidth = 2; ctx.stroke();
+
+    const a = Math.atan2(player.y - this.y, player.x - this.x);
+    ctx.save();
+    ctx.rotate(a);
+    ctx.beginPath();
+    ctx.rect(this.radius * 0.3, -6, this.radius * 1.0, 12);
+    ctx.fillStyle = '#8899aa'; ctx.fill();
+    ctx.restore();
+
+    ctx.beginPath();
+    ctx.arc(0, 0, this.radius * 0.4, 0, Math.PI * 2);
+    ctx.fillStyle = '#ff8844'; ctx.fill();
+
+    // 坦克血條
+    if (this.hp < this.maxHp) {
+      const bw = this.radius * 2;
+      ctx.fillStyle = "rgba(0,0,0,0.6)";
+      ctx.fillRect(-this.radius, -this.radius - 16, bw, 6);
+      ctx.fillStyle = "#ff8844";
+      ctx.fillRect(-this.radius, -this.radius - 16, bw * Math.max(0, this.hp / this.maxHp), 6);
+    }
+
+    ctx.restore();
+  }
+
+  update() {
+    super.update();
+    if (this.isDead) return;
+    this.pulse += 0.09;
+
+    const dist = Math.hypot(player.x - this.x, player.y - this.y);
+    const a = Math.atan2(player.y - this.y, player.x - this.x);
+
+    if (dist > 320) {
+      this.vx += Math.cos(a) * 0.12;
+      this.vy += Math.sin(a) * 0.12;
+    } else if (dist < 220) {
+      this.vx -= Math.cos(a) * 0.10;
+      this.vy -= Math.sin(a) * 0.10;
+    }
+
+    if (this.atkTimer > 0) this.atkTimer--;
+    if (this.atkTimer <= 0 && dist < 700) {
+      this.atkTimer = this.fireInterval;
+      entities.push(new BigProjectile(this.x, this.y, a, this));
+      effects.push(new TrailEffect(this.x, this.y, this.radius * 1.3, "rgba(255,120,60,0.45)"));
+    }
+  }
+
+  reflectProjectile(proj) {
+    spawnText(this.x, this.y - this.radius - 5, "反彈!", "#ffcc00");
+    const a = Math.atan2(player.y - this.y, player.x - this.x);
+    entities.push(new Projectile(this.x, this.y, a, 'ghost', null, 6));
+    effects.push(new TrailEffect(this.x, this.y, this.radius + 8, "rgba(255,210,80,0.5)"));
+  }
+}
+
+/* ============ 飛鏢 / 彈幕 ============ */
+class Projectile {
+  constructor(x, y, angle, owner, ownerRef, speed = 9) {
+    this.x = x; this.y = y;
+    this.vx = Math.cos(angle) * speed;
+    this.vy = Math.sin(angle) * speed;
+    this.owner = owner;
+    this.ownerRef = ownerRef;
+    this.isDead = false;
+    this.life = 120;
+    this.radius = 5;
+    this.type = 'bullet';
+  }
+
+  update() {
+    this.x += this.vx; this.y += this.vy;
+    this.life--;
+    if (this.life <= 0) this.isDead = true;
+
+    for (let wall of walls) {
+      if (this.x > wall.x && this.x < wall.x + wall.w &&
+          this.y > wall.y && this.y < wall.y + wall.h) {
+        this.isDead = true; return;
+      }
+    }
+
+    for (let e of entities) {
+      if (e.isDead || e === this) continue;
+      if (Math.hypot(this.x - e.x, this.y - e.y) < e.radius + 5) {
+        if (this.owner === 'player' && e.type === 'ghost') {
+          if (e.reflectsBullets) {
+            e.reflectProjectile(this);
+          } else {
+            e.takeDamage(10);
+          }
+          this.isDead = true;
+        } else if (this.owner === 'ghost' && e.type === 'player') {
+          if (e.dashInvul > 0) {
+            if (this.ownerRef && !this.ownerRef.isDead) teleportToGhost(this.ownerRef);
+            else spawnText(e.x, e.y, "閃避!", "cyan");
+            this.isDead = true;
+          } else if (e.state === 'blocking') {
+            spawnText(e.x, e.y, "格擋!", "#00ffff");
+            this.isDead = true;
+          } else {
+            e.takeDamage(10);
+            this.isDead = true;
+          }
+        }
+      }
+    }
+  }
+
+  draw() {
+    ctx.beginPath();
+    ctx.arc(this.x - camera.x, this.y - camera.y, 5, 0, Math.PI * 2);
+    ctx.fillStyle = this.owner === 'player' ? "#00ffff" : "#ffaa00";
+    ctx.fill();
+  }
+}
+
+/* ============ ★ 坦克的大子彈 ============ */
+class BigProjectile {
+  constructor(x, y, angle, ownerRef) {
+    this.x = x; this.y = y;
+    this.vx = Math.cos(angle) * 3.2;
+    this.vy = Math.sin(angle) * 3.2;
+    this.owner = 'ghost';
+    this.ownerRef = ownerRef;
+    this.isDead = false;
+    this.life = 300;
+    this.radius = 16;
+    this.damage = 25;
+    this.type = 'ebullet';
+    this.tick = 0;
+  }
+
+  update() {
+    this.x += this.vx; this.y += this.vy;
+    this.life--;
+    this.tick++;
+    if (this.tick % 3 === 0) {
+      effects.push(new TrailEffect(this.x, this.y, this.radius * 0.7, "rgba(255,110,40,0.35)"));
+    }
+    if (this.life <= 0) { this.isDead = true; return; }
+
+    for (let wall of walls) {
+      const cx = Math.max(wall.x, Math.min(this.x, wall.x + wall.w));
+      const cy = Math.max(wall.y, Math.min(this.y, wall.y + wall.h));
+      if (Math.hypot(this.x - cx, this.y - cy) < this.radius) {
+        effects.push(new TrailEffect(this.x, this.y, this.radius, "rgba(255,120,60,0.6)"));
+        this.isDead = true; return;
+      }
+    }
+
+    const e = player;
+    if (!e.isDead && Math.hypot(this.x - e.x, this.y - e.y) < e.radius + this.radius) {
+      if (e.dashInvul > 0) {
+        if (this.ownerRef && !this.ownerRef.isDead) teleportToGhost(this.ownerRef);
+        this.isDead = true;
+      } else if (e.state === 'blocking') {
+        spawnText(e.x, e.y, "格擋!", "#00ffff");
+        effects.push(new TrailEffect(this.x, this.y, this.radius, "rgba(0,255,255,0.5)"));
+        this.isDead = true;
+      } else {
+        e.takeDamage(this.damage, "重擊!");
+        const a = Math.atan2(e.y - this.y, e.x - this.x);
+        e.vx += Math.cos(a) * 12;
+        e.vy += Math.sin(a) * 12;
+        effects.push(new TrailEffect(this.x, this.y, this.radius, "rgba(255,60,0,0.6)"));
+        this.isDead = true;
+      }
+    }
+  }
+
+  draw() {
+    const px = this.x - camera.x, py = this.y - camera.y;
+    ctx.save();
+    const glow = ctx.createRadialGradient(px, py, this.radius * 0.3, px, py, this.radius * 1.9);
+    glow.addColorStop(0, "rgba(255,150,60,0.85)");
+    glow.addColorStop(1, "rgba(255,60,0,0)");
+    ctx.beginPath();
+    ctx.arc(px, py, this.radius * 1.9, 0, Math.PI * 2);
+    ctx.fillStyle = glow; ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(px, py, this.radius, 0, Math.PI * 2);
+    ctx.fillStyle = "#ff6622"; ctx.fill();
+    ctx.lineWidth = 3; ctx.strokeStyle = "#ffcc66"; ctx.stroke();
+    ctx.restore();
+  }
+}
+
+/* ============ K 的瞬移反擊 ============ */
+function teleportToGhost(ghost) {
+  if (!ghost || ghost.isDead) return;
+  effects.push(new TrailEffect(player.x, player.y, player.radius, "cyan"));
+
+  let angle = Math.atan2(ghost.vy, ghost.vx);
+  if (Math.hypot(ghost.vx, ghost.vy) < 0.1) {
+    angle = Math.atan2(ghost.y - player.y, ghost.x - player.x);
+  }
+  let targetX = ghost.x - Math.cos(angle) * 60;
+  let targetY = ghost.y - Math.sin(angle) * 60;
+  if (!checkWallCollision(player, targetX, targetY)) {
+    player.x = targetX;
+    player.y = targetY;
+  }
+  ghost.takeDamage(100, "閃避反擊!");
+}
+
+/* ============ 場景 ============ */
+walls.push({ x: 0,    y: 0,   w: 20,   h: 800 });
+walls.push({ x: 0,    y: 0,   w: 1200, h: 20 });
+walls.push({ x: 0,    y: 780, w: 1200, h: 20 });
+walls.push({ x: 1180, y: 0,   w: 20,   h: 800 });
+
+const player = new Player(400, 400);
+
+/* ======================================================
+   ★ 關卡流程控制
+   ====================================================== */
+function showMenu() {
+  gameState = 'menu';
+  resultEl.style.display = 'none';
+  menuEl.style.display = 'flex';
+
+  btn1.disabled = false;
+  btn1.textContent = "第 1 關：遠程敵人";
+
+  btn2.disabled = unlockedLevel < 2;
+  btn2.textContent = (unlockedLevel >= 2 ? "" : "🔒 ") + "第 2 關：近戰敵人";
+
+  btn3.disabled = unlockedLevel < 3;
+  btn3.textContent = (unlockedLevel >= 3 ? "" : "🔒 ") + "第 3 關：坦克";
+
+  btn4.disabled = unlockedLevel < 4;
+  btn4.textContent = (unlockedLevel >= 4 ? "" : "🔒 ") + "第 4 關：刺客";
+
+  btn5.disabled = unlockedLevel < 5;
+  btn5.textContent = (unlockedLevel >= 5 ? "" : "🔒 ") + "第 5 關：終極試煉";
+
+  setPhase("請選擇關卡", "#ffcc00");
+}
+
+function hideMenu() {
+  menuEl.style.display = 'none';
+  resultEl.style.display = 'none';
+}
+
+function showResult(isWin) {
+  resultEl.style.display = 'flex';
+  if (isWin) {
+    resultBox.style.borderColor = '#00ffff';
+    resultTitle.style.color = '#00ffff';
+    if (currentLevel < MENU_MAX_LEVEL) {
+      unlockedLevel = Math.max(unlockedLevel, currentLevel + 1);
+      resultTitle.textContent = `第 ${currentLevel} 關 過關！`;
+      resultDesc.textContent = `已解鎖第 ${currentLevel + 1} 關`;
+      btnNext.style.display = 'inline-block';
+    } else {
+      resultTitle.textContent = "恭喜全破終極試煉！";
+      resultDesc.textContent = "你已成為真正的格擋大師！";
+      btnNext.style.display = 'none';
+    }
+  } else {
+    resultBox.style.borderColor = '#ff4444';
+    resultTitle.style.color = '#ff4444';
+    resultTitle.textContent = "挑戰失敗";
+    resultDesc.textContent = "善用 J 格擋反制近戰、K 閃避反擊遠程彈幕！";
+    btnNext.style.display = 'none';
+  }
+}
+
+/* 生成第 n 波（1-based），並更新提示文字 */
+function spawnWave(n) {
+  const def = waveDefs[n - 1];
+  const list = def.spawn();
+  list.forEach(g => { levelEnemies.push(g); entities.push(g); });
+  setPhase(def.label, def.color);
+  return list;
+}
+
+function startLevel(n) {
+  hideMenu();
+
+  currentLevel = n;
+  entities.length = 0;
+  effects.length = 0;
+  levelEnemies = [];
+  waveDefs = [];
+  currentWave = 0;
+  totalWaves = 0;
+  wavePending = false;
+  waveTimer = 0;
+
+  player.reset(400, 400);
+  entities.push(player);
+
+  camera.x = player.x - GAME_WIDTH / 2;
+  camera.y = player.y - GAME_HEIGHT / 2;
+
+  /* ---------- 各關波次定義 ---------- */
+  if (n === 1) {
+    waveDefs = [
+      { label: "第 1 關：遠程敵人 x1", color: "#ffaa00",
+        spawn: () => [ new ShooterGhost(900, 400) ] }
+    ];
+  }
+  else if (n === 2) {
+    waveDefs = [
+      { label: "第 2 關：近戰鬼魂 x1", color: "#ff5555",
+        spawn: () => [ new MeleeGhost(1000, 400) ] }
+    ];
+  }
+  else if (n === 3) {
+    waveDefs = [
+      { label: "第 3 關．第 1 波：遠程敵人 x2", color: "#ffaa00",
+        spawn: () => [ new ShooterGhost(300, 200), new ShooterGhost(900, 600) ] },
+      { label: "坦克：用 K 閃避大子彈反擊！", color: "#ff5555",
+        spawn: () => [ new TankGhost(950, 400) ] }
+    ];
+  }
+  else if (n === 4) {
+    waveDefs = [
+      { label: "第 4 關：刺客 x1", color: "#c266ff",
+        spawn: () => [ new AssassinGhost(900, 400) ] }
+    ];
+  }
+  else if (n === 5) {
+    waveDefs = [
+      /* 第 1 波：2 遠程 + 1 近戰 */
+      { label: "第 5 關．第 1 波：遠程 x2 + 近戰 x1", color: "#ffaa00",
+        spawn: () => [
+          new ShooterGhost(250, 200),
+          new ShooterGhost(950, 200),
+          new MeleeGhost(600, 620)
+        ] },
+      /* 第 2 波：2 坦克 + 1 刺客 */
+      { label: "第 5 關．第 2 波：坦克 x2 + 刺客 x1", color: "#ff8844",
+        spawn: () => [
+          new TankGhost(250, 300),
+          new TankGhost(950, 500),
+          new AssassinGhost(600, 150)
+        ] },
+      /* 第 3 波：4 遠程 + 2 近戰 + 2 坦克 + 1 刺客 */
+      { label: "最終波：遠程 x4 + 近戰 x2 + 坦克 x2 + 刺客 x1", color: "#ff44aa",
+        spawn: () => [
+          new ShooterGhost(150, 150),
+          new ShooterGhost(1050, 150),
+          new ShooterGhost(150, 650),
+          new ShooterGhost(1050, 650),
+          new MeleeGhost(600, 120),
+          new MeleeGhost(600, 680),
+          new TankGhost(280, 400),
+          new TankGhost(920, 400),
+          new AssassinGhost(780, 130)
+        ] }
+    ];
+  }
+
+  totalWaves = waveDefs.length;
+  currentWave = 1;
+  spawnWave(1);
+
+  gameState = 'playing';
+}
+
+btn1.addEventListener('click', () => startLevel(1));
+btn2.addEventListener('click', () => { if (unlockedLevel >= 2) startLevel(2); });
+btn3.addEventListener('click', () => { if (unlockedLevel >= 3) startLevel(3); });
+btn4.addEventListener('click', () => { if (unlockedLevel >= 4) startLevel(4); });
+btn5.addEventListener('click', () => { if (unlockedLevel >= 5) startLevel(5); });
+
+btnBackMenu.addEventListener('click', showMenu);
+btnMenuRes.addEventListener('click', showMenu);
+btnRetry.addEventListener('click', () => startLevel(currentLevel));
+btnNext.addEventListener('click', () => {
+  if (currentLevel < MENU_MAX_LEVEL) startLevel(currentLevel + 1);
+});
+
+/* ============ 繪圖 ============ */
+function drawWalls() {
+  walls.forEach(w => {
+    ctx.fillStyle = "#3e4a3e";
+    ctx.fillRect(w.x - camera.x, w.y - camera.y, w.w, w.h);
+    ctx.strokeStyle = "#5a6b5a"; ctx.lineWidth = 4;
+    ctx.strokeRect(w.x - camera.x, w.y - camera.y, w.w, w.h);
+  });
+}
+
+function drawBackground() {
+  const gridSize = 100;
+  ctx.fillStyle = "#1b331b";
+  ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+  ctx.strokeStyle = "rgba(255,255,255,0.05)"; ctx.lineWidth = 2;
+  const sx = -camera.x % gridSize, sy = -camera.y % gridSize;
+  for (let x = sx; x < GAME_WIDTH;  x += gridSize) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, GAME_HEIGHT); ctx.stroke(); }
+  for (let y = sy; y < GAME_HEIGHT; y += gridSize) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(GAME_WIDTH, y);  ctx.stroke(); }
+}
+
+/* ============ HUD ============ */
+function updateHUD() {
+  document.getElementById('hp').innerText = Math.ceil(Math.max(0, player.hp));
+  let ammoPct = player.ammo > 0 ? (player.ammo / 2) * 100
+                                : ((60 - player.reloadTimer) / 60) * 100;
+  document.getElementById('ammo-fill').style.width = Math.max(0, ammoPct) + "%";
+  let dashPct = player.dashCooldown > 0 ? ((60 - player.dashCooldown) / 60) * 100 : 100;
+  document.getElementById('dash-cd-fill').style.width = dashPct + "%";
+  let blockPct = player.blockCooldown > 0 ? ((90 - player.blockCooldown) / 90) * 100 : 100;
+  document.getElementById('block-cd-fill').style.width = blockPct + "%";
+}
+
+/* ============ 主迴圈 ============ */
+function gameLoop() {
+  drawBackground();
+  drawWalls();
+
+  if (gameState === 'playing') {
+
+    camera.x += (player.x - GAME_WIDTH  / 2 - camera.x) * 0.1;
+    camera.y += (player.y - GAME_HEIGHT / 2 - camera.y) * 0.1;
+
+    for (let i = effects.length - 1; i >= 0; i--) {
+      effects[i].update(); effects[i].draw();
+      if (effects[i].alpha <= 0) effects.splice(i, 1);
+    }
+
+    for (let i = entities.length - 1; i >= 0; i--) {
+      const e = entities[i];
+      e.update(); e.draw();
+      if (e.isDead) entities.splice(i, 1);
+    }
+
+    updateHUD();
+
+    /* ---- 玩家死亡判斷 ---- */
+    if (player.isDead) {
+      gameState = 'dead';
+      setPhase("陣亡！", "#ff4444");
+      showResult(false);
+    }
+    /* ---- 通用波次切換與過關判斷 ---- */
+    else if (!wavePending && levelEnemies.length > 0 && levelEnemies.every(g => g.isDead)) {
+      if (currentWave < totalWaves) {
+        wavePending = true;
+        waveTimer = 90; // 1.5 秒緩衝時間
+        setPhase(`波次清空！下一波即將來襲…`, "#00ffff");
+      } else {
+        gameState = 'clear';
+        setPhase("關卡完成！", "#00ffff");
+        showResult(true);
+      }
+    }
+
+    if (wavePending) {
+      waveTimer--;
+      if (waveTimer <= 0) {
+        wavePending = false;
+        currentWave++;
+        spawnWave(currentWave);
+      }
+    }
+  } else {
+    // 非進行中狀態仍繪製靜態實體以維持背景視覺
+    for (let e of entities) {
+      if (!e.isDead) e.draw();
+    }
+  }
+
+  requestAnimationFrame(gameLoop);
+}
+
+// 啟動遊戲主迴圈並顯示初始選單
+showMenu();
+gameLoop();
+</script>
+</body>
+</html>
